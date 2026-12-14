@@ -21,6 +21,9 @@ concurrency:
 env:
   UPSTREAM: vorssaint/vorssaint-utils
   VORSSAINT_TARGET: "x86_64-apple-macosx14.0"
+  # Stamped into the release body. A published release without it was built
+  # before the Intel temperature fix and gets rebuilt.
+  INTEL_FIX_MARKER: "intel-tempfix-v1"
 
 jobs:
   build:
@@ -46,17 +49,29 @@ jobs:
             TAG="$(gh release view --repo "${UPSTREAM}" --json tagName -q .tagName)"
           fi
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
-          STATE="$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${TAG}" --jq '.draft' 2>/dev/null || true)"
-          case "${STATE}" in
-            true|false) ;;
-            *) STATE="missing" ;;
-          esac
-          if [ "${STATE}" = "false" ]; then
+          STATE="missing"
+          HAS_FIX="false"
+          if INFO="$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${TAG}" 2>/dev/null)"; then
+            DRAFT="$(printf '%s' "${INFO}" | jq -r '.draft // empty')"
+            BODY="$(printf '%s' "${INFO}" | jq -r '.body // ""')"
+            case "${DRAFT}" in
+              true|false) STATE="${DRAFT}" ;;
+            esac
+            case "${BODY}" in
+              *"${INTEL_FIX_MARKER}"*) HAS_FIX="true" ;;
+            esac
+          fi
+          echo "release state: ${STATE}, carries ${INTEL_FIX_MARKER}: ${HAS_FIX}"
+          if [ "${STATE}" = "false" ] && [ "${HAS_FIX}" = "true" ]; then
             echo "skip=true" >> "$GITHUB_OUTPUT"
-            echo "${TAG} is already published here, nothing to do."
+            echo "${TAG} is already published here with ${INTEL_FIX_MARKER}, nothing to do."
           else
             echo "skip=false" >> "$GITHUB_OUTPUT"
-            echo "${TAG} is not published here yet (state: ${STATE})."
+            if [ "${STATE}" = "false" ]; then
+              echo "${TAG} is published here but without ${INTEL_FIX_MARKER}; rebuilding it."
+            else
+              echo "${TAG} is not published here yet (state: ${STATE})."
+            fi
           fi
 
       - name: Take the upstream sources
@@ -92,6 +107,21 @@ jobs:
           git tag -f "${TAG}"
           git push -f origin "HEAD:refs/heads/intel/${TAG}"
           git push -f origin "refs/tags/${TAG}"
+
+      - name: Add the Intel temperature fix
+        if: steps.version.outputs.skip == 'false'
+        run: |
+          set -euo pipefail
+          TAG='${{ steps.version.outputs.tag }}'
+          python3 .github/intel/apply-intel-temperature-fix.py --root .
+          git add -A
+          if git diff --cached --quiet; then
+            echo "::error::the Intel temperature fix changed nothing, so it no longer matches the sources"
+            exit 1
+          fi
+          git diff --cached --stat
+          git commit -m "fix: read Intel CPU (TC1C-TC4C) and GPU (TCGC) temperatures in the Intel build of ${TAG}"
+          git push -f origin "HEAD:refs/heads/intel/${TAG}"
 
       - name: Build
         if: steps.version.outputs.skip == 'false'
@@ -159,7 +189,10 @@ jobs:
           {
             echo "Intel (x86_64) build of ${TAG}, compiled from the upstream tag."
             echo
-            echo "- Source: upstream ${TAG}. No application code changed, the only difference is TARGET in build.sh, set to ${VORSSAINT_TARGET}."
+            echo "- Source: upstream ${TAG}."
+            echo "- Built for Intel in build.sh: TARGET is ${VORSSAINT_TARGET}."
+            echo "- CPU temperature: the Intel SMC keys TC1C, TC2C, TC3C and TC4C are read as the four CPU cores, the auxiliary TC... keys as CPU readings, and TCGC as the GPU temperature. Fix marker: ${INTEL_FIX_MARKER}."
+            echo "- Everything else is upstream code."
             echo "- Built on a GitHub Intel runner (macos-15-intel) and checked with lipo -archs, which reports x86_64 only."
             echo "- Unsigned and not notarized. First launch: right-click the app, choose Open, then Open again."
             echo
@@ -185,4 +218,3 @@ jobs:
 
           gh api -X PATCH "repos/${REPO}/releases/${ID}" -F draft=false > /dev/null
           echo "published ${TAG} with ${ASSET}"
-
