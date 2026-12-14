@@ -28,7 +28,11 @@ env:
 jobs:
   build:
     name: Build and publish the Intel DMG
-    runs-on: macos-15-intel
+    # The macos-15-intel pool kept refusing to hand out a runner
+    # ("The job was not acquired by Runner of type hosted"), so the x86_64
+    # binary is cross-compiled from the arm64 macOS 15 image instead. The
+    # result is checked below with lipo before anything is published.
+    runs-on: macos-15
     timeout-minutes: 90
     steps:
       - name: Check out this repository
@@ -193,7 +197,7 @@ jobs:
             echo "- Built for Intel in build.sh: TARGET is ${VORSSAINT_TARGET}."
             echo "- CPU temperature: the Intel SMC keys TC1C, TC2C, TC3C and TC4C are read as the four CPU cores, the auxiliary TC... keys as CPU readings, and TCGC as the GPU temperature. Fix marker: ${INTEL_FIX_MARKER}."
             echo "- Everything else is upstream code."
-            echo "- Built on a GitHub Intel runner (macos-15-intel) and checked with lipo -archs, which reports x86_64 only."
+            echo "- Built on the GitHub macOS 15 runner as a cross-compiled x86_64 binary, then checked with lipo -archs, which reports x86_64 only."
             echo "- Unsigned and not notarized. First launch: right-click the app, choose Open, then Open again."
             echo
             echo "sha256: ${SHA}"
