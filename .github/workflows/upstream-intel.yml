@@ -112,6 +112,16 @@ jobs:
           git push -f origin "HEAD:refs/heads/intel/${TAG}"
           git push -f origin "refs/tags/${TAG}"
 
+      - name: Restore the Intel temperature fix script from main
+        if: steps.version.outputs.skip == 'false'
+        run: |
+          set -euo pipefail
+          # The working tree is the upstream tag, which has no .github/intel.
+          # Bring the fixer over from this fork's main branch before running it.
+          git fetch --no-tags origin main
+          git checkout origin/main -- .github/intel/apply-intel-temperature-fix.py
+          ls -l .github/intel/apply-intel-temperature-fix.py
+
       - name: Add the Intel temperature fix
         if: steps.version.outputs.skip == 'false'
         run: |
