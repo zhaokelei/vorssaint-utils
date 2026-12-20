@@ -44,7 +44,10 @@ enum SelfTest {
         }
 
         if let smc = SMCClient() {
-            let keys = smc.keys { $0.hasPrefix("Tp") || $0.hasPrefix("Te") || $0.hasPrefix("Tg") }
+            let keys = smc.keys {
+                $0.hasPrefix("Tp") || $0.hasPrefix("Te") || $0.hasPrefix("Tg")
+                    || $0.hasPrefix("TC")
+            }
             if keys.isEmpty {
                 warnings.append("no SMC temperature keys")
             } else if keys.compactMap({ smc.readValue($0) }).isEmpty {
@@ -202,6 +205,7 @@ enum SensorDump {
         }
         let keys = smc.keys { name in
             name.hasPrefix("Tp") || name.hasPrefix("Te") || name.hasPrefix("Tg")
+                || name.hasPrefix("TC")
                 || name.range(of: "^TB[0-9]T$", options: .regularExpression) != nil
         }
         let cpuPlatform = TemperatureSensorSelector.currentPlatform()
@@ -212,7 +216,8 @@ enum SensorDump {
             let component: String
             if key.name.hasPrefix("TB") {
                 component = "battery"
-            } else if key.name.hasPrefix("Tg") {
+            } else if key.name.hasPrefix("Tg")
+                        || key.name == TemperatureSensorSelector.intelGPUTemperatureKey {
                 component = "gpu"
             } else if hasCPUCoreSet {
                 component = TemperatureSensorSelector.isCPUCoreKey(key.name, platform: cpuPlatform) ? "cpu-core" : "cpu-aux"
