@@ -23,7 +23,7 @@ env:
   VORSSAINT_TARGET: "x86_64-apple-macosx14.0"
   # Stamped into the release body. A published release without it was built
   # before the Intel temperature fix and gets rebuilt.
-  INTEL_FIX_MARKER: "intel-tempfix-v1"
+  INTEL_FIX_MARKER: "intel-tempfix-v1+stablesign-v1"
 
 jobs:
   build:
@@ -116,15 +116,15 @@ jobs:
           git push -f origin "HEAD:refs/heads/intel/${TAG}"
           git push -f origin "refs/tags/${TAG}"
 
-      - name: Restore the Intel temperature fix script from main
+      - name: Restore the fork's Intel build helpers from main
         if: steps.version.outputs.skip == 'false'
         run: |
           set -euo pipefail
           # The working tree is the upstream tag, which has no .github/intel.
-          # Bring the fixer over from this fork's main branch before running it.
+          # Bring the fork's helper scripts over from main before running them.
           git fetch --no-tags origin main
-          git checkout origin/main -- .github/intel/apply-intel-temperature-fix.py
-          ls -l .github/intel/apply-intel-temperature-fix.py
+          git checkout origin/main -- .github/intel
+          ls -l .github/intel
 
       - name: Add the Intel temperature fix
         if: steps.version.outputs.skip == 'false'
@@ -140,6 +140,54 @@ jobs:
           git diff --cached --stat
           git commit -m "fix: read Intel CPU (TC1C-TC4C) and GPU (TCGC) temperatures in the Intel build of ${TAG}"
           git push -f origin "HEAD:refs/heads/intel/${TAG}"
+
+      - name: Apply the fork update channel and signing patches
+        if: steps.version.outputs.skip == 'false'
+        run: |
+          set -euo pipefail
+          TAG='${{ steps.version.outputs.tag }}'
+          python3 .github/intel/apply-fork-updates.py --root .
+          git add -A
+          if git diff --cached --quiet; then
+            echo "::error::the fork update-channel patch changed nothing, so it no longer matches the sources"
+            exit 1
+          fi
+          git diff --cached --stat
+          git commit -m "fix: check updates against this fork and pin the fork signing certificate in the Intel build of ${TAG}"
+          git push -f origin "HEAD:refs/heads/intel/${TAG}"
+
+      - name: Install the stable Intel signing identity
+        if: steps.version.outputs.skip == 'false'
+        env:
+          SIGNING_P12_B64: ${{ secrets.INTEL_SIGNING_P12_B64 }}
+        run: |
+          set -euo pipefail
+          if [ -z "${SIGNING_P12_B64}" ]; then
+            echo "::error::INTEL_SIGNING_P12_B64 is not configured"
+            exit 1
+          fi
+          KC="$HOME/Library/Keychains/vorssaint-signing.keychain-db"
+          KCPASS="vorssaint-signing"
+          WORK="$(mktemp -d)"
+          printf '%s' "${SIGNING_P12_B64}" | base64 --decode > "$WORK/id.p12"
+          security delete-keychain "$KC" 2>/dev/null || true
+          security create-keychain -p "$KCPASS" "$KC"
+          security set-keychain-settings "$KC"
+          security unlock-keychain -p "$KCPASS" "$KC"
+          security import "$WORK/id.p12" -k "$KC" -P "$KCPASS" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KCPASS" "$KC" >/dev/null 2>&1
+          EXISTING="$(security list-keychains -d user | tr -d ' "' | tr '\n' ' ')"
+          security list-keychains -d user -s "$KC" $EXISTING
+          rm -rf "$WORK"
+          probe="$(mktemp)"
+          cp /bin/echo "$probe"
+          if ! /usr/bin/codesign --force --strip-disallowed-xattrs --sign "Vorssaint Utils Signing" "$probe" >/dev/null 2>&1; then
+            rm -f "$probe"
+            echo "::error::the stable Intel signing identity cannot sign with the imported certificate"
+            exit 1
+          fi
+          rm -f "$probe"
+          echo "stable Intel signing identity ready in $KC"
 
       - name: Build
         if: steps.version.outputs.skip == 'false'
@@ -180,6 +228,16 @@ jobs:
           echo "::error::make-dmg.sh failed three times"
           exit 1
 
+      - name: Sign the DMG with the stable Intel identity
+        if: steps.version.outputs.skip == 'false'
+        run: |
+          set -euo pipefail
+          DMG="$(ls dist/*.dmg | head -1)"
+          xattr -cr "$DMG" 2>/dev/null || true
+          /usr/bin/codesign --force --strip-disallowed-xattrs --sign "Vorssaint Utils Signing" "$DMG"
+          /usr/bin/codesign --verify --strict "$DMG"
+          echo "signed ${DMG} with the stable Intel identity"
+
       - name: Publish the release
         if: steps.version.outputs.skip == 'false'
         env:
@@ -208,11 +266,13 @@ jobs:
             echo "Intel (x86_64) build of ${TAG}, compiled from the upstream tag."
             echo
             echo "- Source: upstream ${TAG}."
+            echo "- Upstream release notes: https://github.com/${UPSTREAM}/releases/tag/${TAG}"
             echo "- Built for Intel in build.sh: TARGET is ${VORSSAINT_TARGET}."
             echo "- CPU temperature: the Intel SMC keys TC1C, TC2C, TC3C and TC4C are read as the four CPU cores, the auxiliary TC... keys as CPU readings, and TCGC as the GPU temperature. Fix marker: ${INTEL_FIX_MARKER}."
-            echo "- Everything else is upstream code."
+            echo "- Update channel: the app's in-app update check reads this fork's releases (${REPO}); the upstream release feed is not consulted."
+            echo "- Signing: the app and the DMG are signed with a fixed local certificate (not notarized by Apple), so updating from one fork release to the next keeps Screen Recording and Accessibility grants."
             echo "- Built on the GitHub macOS 15 runner as a cross-compiled x86_64 binary, then checked with lipo -archs, which reports x86_64 only."
-            echo "- Unsigned and not notarized. First launch: right-click the app, choose Open, then Open again."
+            echo "- First launch: right-click the app, choose Open, then Open again. One-time note: installing over an earlier ad-hoc fork build needs Screen Recording and Accessibility granted once more; later updates keep them."
             echo
             echo "sha256: ${SHA}"
             echo
