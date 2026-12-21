@@ -63,7 +63,7 @@ enum UpdateInstallerSupport {
         }
         while kill -0 "$PID" 2>/dev/null; do sleep 0.3; done
         note fail-dmg-verify
-        DMG_VERIFY_REQ='anchor apple generic and certificate leaf[subject.OU] = "3D485NHW29"'
+        DMG_VERIFY_REQ='(anchor apple generic and certificate leaf[subject.OU] = "3D485NHW29") or certificate leaf = H"7A5F7FC0713FC895D51C2915CA9B4A0CE895379C"'
         if ! /usr/bin/codesign -v --strict -R="$DMG_VERIFY_REQ" "$DMG" 2>/dev/null; then
             /bin/rm -f "$DMG"
             finalize
@@ -115,12 +115,22 @@ enum UpdateInstallerSupport {
                     # and rejects even a healthy bundle; the codesign identity check
                     # below stays as the gate in that case.
                     GATEKEEPER_OK=0
+                    FORK_SIGNED=0
+                    if /usr/bin/codesign -v --strict -R='certificate leaf = H"7A5F7FC0713FC895D51C2915CA9B4A0CE895379C"' "$STAGE" 2>/dev/null; then
+                        FORK_SIGNED=1
+                    fi
                     if /usr/sbin/spctl --status 2>/dev/null | /usr/bin/grep -q disabled; then
                         GATEKEEPER_OK=1
                     elif /usr/sbin/spctl -a -t exec "$STAGE" >/dev/null 2>&1; then
                         GATEKEEPER_OK=1
+                    elif [ "$FORK_SIGNED" = 1 ]; then
+                        # The fork's Intel build is signed with a fixed local certificate and
+                        # is not notarized, so Gatekeeper cannot assess it. The pinned
+                        # certificate keeps TCC grants (Screen Recording, Accessibility)
+                        # across updates, so this build is the one this app installs.
+                        GATEKEEPER_OK=1
                     fi
-                    VERIFY_REQ='identifier "com.vorssaint.utils" and anchor apple generic and certificate leaf[subject.OU] = "3D485NHW29"'
+                    VERIFY_REQ='identifier "com.vorssaint.utils" and ((anchor apple generic and certificate leaf[subject.OU] = "3D485NHW29") or certificate leaf = H"7A5F7FC0713FC895D51C2915CA9B4A0CE895379C")'
                     note fail-verify
                     if /usr/bin/codesign -v --deep --strict -R="$VERIFY_REQ" "$STAGE" 2>/dev/null \
                         && [ "$GATEKEEPER_OK" = 1 ]; then

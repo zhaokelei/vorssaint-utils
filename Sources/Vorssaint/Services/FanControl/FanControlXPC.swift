@@ -26,7 +26,7 @@ enum FanControlIdentifiers {
         }
         return "identifier \"\(appBundleID)\" and certificate leaf = H\"\(hash)\""
         #else
-        return "anchor apple generic and certificate leaf[subject.OU] = \"\(teamID)\" and identifier \"\(appBundleID)\""
+        return "identifier \"\(appBundleID)\" and ((anchor apple generic and certificate leaf[subject.OU] = \"\(teamID)\") or certificate leaf = H\"7A5F7FC0713FC895D51C2915CA9B4A0CE895379C\")"
         #endif
     }
 
@@ -37,7 +37,7 @@ enum FanControlIdentifiers {
         }
         return "identifier \"\(helperID)\" and certificate leaf = H\"\(hash)\""
         #else
-        return "anchor apple generic and certificate leaf[subject.OU] = \"\(teamID)\" and identifier \"\(helperID)\""
+        return "identifier \"\(helperID)\" and ((anchor apple generic and certificate leaf[subject.OU] = \"\(teamID)\") or certificate leaf = H\"7A5F7FC0713FC895D51C2915CA9B4A0CE895379C\")"
         #endif
     }
 
